@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Curator</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --bg:#14161a; --panel:#1d2026; --line:#2e333b; --fg:#e6e8eb; --dim:#9aa1ab;
+          --accent:#6aa6ff; --best:#4cc38a; --drop:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; padding-bottom:5rem; }
+  header { position:sticky; top:0; z-index:5; background:var(--panel); border-bottom:1px solid var(--line);
+           display:flex; flex-wrap:wrap; gap:.75rem 1.25rem; align-items:center; padding:.6rem 1rem; }
+  header h1 { font-size:1.05rem; margin:0 .5rem 0 0; }
+  label { color:var(--dim); font-size:.85rem; display:flex; gap:.4rem; align-items:center; }
+  input, select, button { font:inherit; color:inherit; background:#262a31; border:1px solid var(--line); border-radius:6px; padding:.3rem .55rem; }
+  input[type=number] { width:4.5rem; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  main { padding:1rem; display:grid; gap:1rem; }
+  .group { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:.75rem; }
+  .group h2 { font-size:.95rem; margin:0; font-weight:600; }
+  .ghead { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:center; justify-content:space-between; margin-bottom:.6rem; }
+  .strip { display:flex; gap:.6rem; overflow-x:auto; padding-bottom:.4rem; }
+  .card { flex:0 0 auto; width:200px; }
+  .toggle { display:block; width:100%; padding:0; border:3px solid transparent; border-radius:8px; background:#0e0f12; position:relative; overflow:hidden; }
+  .toggle img { display:block; width:100%; height:150px; object-fit:contain; }
+  .toggle[aria-pressed=true] { border-color:var(--drop); }
+  .toggle[aria-pressed=true] img { opacity:.4; }
+  .toggle[aria-pressed=true]::after { content:"Descartar"; position:absolute; inset:auto 0 0 0; background:var(--drop); color:#1a0000; font-size:.8rem; font-weight:700; text-align:center; padding:.15rem; }
+  .card.best .toggle { border-color:var(--best); }
+  .card.best .toggle[aria-pressed=true] { border-color:var(--drop); }
+  .meta { display:flex; justify-content:space-between; align-items:center; font-size:.78rem; color:var(--dim); margin-top:.3rem; gap:.4rem; }
+  .meta .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badge { color:#04140b; background:var(--best); border-radius:4px; padding:0 .35rem; font-weight:700; }
+  .meta button { padding:.05rem .4rem; font-size:.78rem; }
+  footer { position:fixed; inset:auto 0 0 0; background:var(--panel); border-top:1px solid var(--line); padding:.6rem 1rem; display:flex; gap:1rem; align-items:center; justify-content:space-between; }
+  .danger { background:var(--drop); color:#1a0000; border-color:var(--drop); font-weight:700; }
+  .danger:disabled { opacity:.4; cursor:not-allowed; }
+  dialog { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:12px; padding:1rem; max-width:min(96vw, 1400px); }
+  dialog::backdrop { background:rgb(0 0 0 / .7); overflow:hidden; overscroll-behavior:contain; }
+  dialog:modal { overscroll-behavior:contain; }
+  #viewer { width:min(96vw, 1400px); }
+  #viewer img { max-width:100%; height:auto; max-height:78vh; display:block; margin:.5rem auto; }
+  #viewer .bar, #confirm .bar { display:flex; gap:.6rem; align-items:center; justify-content:space-between; }
+  #empty { color:var(--dim); padding:2rem; text-align:center; }
+  #status { color:var(--dim); font-size:.85rem; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Photo Curator</h1>
+  <label>Segundos entre fotos <input id="gap" type="number" min="0" max="3600" value="3"></label>
+  <label>Parecido (bits) <input id="dist" type="number" min="0" max="64" value="10" title="Menor = exige más parecido"></label>
+  <label>Orden <select id="sort"><option value="size">Grupos grandes primero</option><option value="time">Por fecha</option></select></label>
+  <button id="apply" type="button">Aplicar</button>
+  <span id="status" role="status"></span>
+</header>
+<main id="list"></main>
+<p id="empty" hidden>No hay grupos con estos parámetros.</p>
+<div style="text-align:center;padding:1rem"><button id="more" type="button" hidden>Cargar más grupos</button></div>
+<footer>
+  <span><strong id="count">0</strong> fotos marcadas para descartar</span>
+  <span>
+    <button id="markAll" type="button">Marcar todas menos la mejor (grupos visibles)</button>
+    <button id="clear" type="button">Desmarcar todo</button>
+    <button id="go" class="danger" type="button" disabled>Mover a cuarentena…</button>
+  </span>
+</footer>
+
+<dialog id="viewer" closedby="any" aria-labelledby="vtitle">
+  <div class="bar"><h1 id="vtitle" style="font-size:1rem;margin:0"></h1>
+    <span><button id="prev" type="button">← Anterior</button> <button id="next" type="button">Siguiente →</button>
+    <button id="vclose" type="button" autofocus>Cerrar</button></span></div>
+  <img id="vimg" alt="">
+</dialog>
+
+<dialog id="confirm" closedby="any" aria-labelledby="ctitle">
+  <h1 id="ctitle" style="font-size:1.1rem;margin-top:0">¿Mover a cuarentena?</h1>
+  <p id="cbody"></p>
+  <form method="dialog" class="bar">
+    <button value="cancel" autofocus>Cancelar</button>
+    <button value="ok" class="danger">Mover</button>
+  </form>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const marked = new Set();       // rel paths marked to discard
+const loaded = [];              // groups on screen
+let offset = 0, total = 0, viewIdx = [0, 0];
+const PAGE = 20;
+
+const params = () => `gap=${$('gap').value}&dist=${$('dist').value}&sort=${$('sort').value}`;
+const enc = (rel) => encodeURIComponent(rel);
+
+async function load(reset) {
+  if (reset) { offset = 0; loaded.length = 0; $('list').replaceChildren(); }
+  $('status').textContent = 'Cargando…';
+  const r = await fetch(`/api/groups?${params()}&offset=${offset}&limit=${PAGE}`);
+  const d = await r.json();
+  total = d.total;
+  for (const g of d.groups) { loaded.push(g); $('list').append(renderGroup(g, loaded.length - 1)); }
+  offset += d.groups.length;
+  $('more').hidden = offset >= total;
+  $('empty').hidden = total > 0;
+  $('status').textContent = `${total} grupos · mostrando ${offset}`;
+}
+
+function renderGroup(g, gi) {
+  const sec = document.createElement('section');
+  sec.className = 'group';
+  const when = g.start ? new Date(g.start * 1000).toLocaleString() : '';
+  sec.innerHTML = `<div class="ghead"><h2>${g.members.length} fotos · ${when}</h2></div><div class="strip"></div>`;
+  const keep = document.createElement('button');
+  keep.type = 'button'; keep.textContent = 'Marcar todas menos la mejor';
+  keep.onclick = () => { markGroup(g); refresh(); };
+  sec.querySelector('.ghead').append(keep);
+  const strip = sec.querySelector('.strip');
+  g.members.forEach((m, mi) => {
+    const card = document.createElement('div');
+    card.className = 'card' + (mi === g.best ? ' best' : '');
+    const name = m.rel.split('/').pop();
+    const t = document.createElement('button');
+    t.type = 'button'; t.className = 'toggle'; t.dataset.rel = m.rel;
+    t.setAttribute('aria-pressed', marked.has(m.rel));
+    t.innerHTML = `<img loading="lazy" decoding="async" alt="">`;
+    t.querySelector('img').src = `/thumb?p=${enc(m.rel)}`;
+    t.setAttribute('aria-label', `${name}, nitidez ${Math.round(m.sharp)}${mi === g.best ? ', la mejor del grupo' : ''}. Pulsa para marcar o desmarcar como descartada`);
+    t.onclick = () => { marked.has(m.rel) ? marked.delete(m.rel) : marked.add(m.rel); refresh(); };
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const nm = document.createElement('span');
+    nm.className = 'name'; nm.textContent = name; nm.title = m.rel;
+    meta.append(nm);
+    if (mi === g.best) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = 'Mejor'; meta.append(b); }
+    const s = document.createElement('span'); s.textContent = Math.round(m.sharp); s.title = 'Nitidez (escala relativa)'; meta.append(s);
+    const v = document.createElement('button');
+    v.type = 'button'; v.textContent = 'Ver'; v.onclick = () => openViewer(gi, mi);
+    meta.append(v);
+    card.append(t, meta);
+    strip.append(card);
+  });
+  return sec;
+}
+
+function markGroup(g) { g.members.forEach((m, i) => { if (i !== g.best) marked.add(m.rel); }); }
+
+function refresh() {
+  document.querySelectorAll('.toggle').forEach(t => t.setAttribute('aria-pressed', marked.has(t.dataset.rel)));
+  $('count').textContent = marked.size;
+  $('go').disabled = marked.size === 0;
+}
+
+$('apply').onclick = () => load(true);
+$('more').onclick = () => load(false);
+$('markAll').onclick = () => { loaded.forEach(markGroup); refresh(); };
+$('clear').onclick = () => { marked.clear(); refresh(); };
+
+// --- viewer
+function openViewer(gi, mi) {
+  viewIdx = [gi, mi]; showViewer(); $('viewer').showModal();
+}
+function showViewer() {
+  const g = loaded[viewIdx[0]], m = g.members[viewIdx[1]];
+  $('vimg').src = `/full?p=${enc(m.rel)}`;
+  $('vimg').alt = m.rel;
+  $('vtitle').textContent = `${m.rel.split('/').pop()} · ${viewIdx[1] + 1}/${g.members.length} · nitidez ${Math.round(m.sharp)}${viewIdx[1] === g.best ? ' · mejor' : ''}`;
+}
+function step(d) {
+  const n = loaded[viewIdx[0]].members.length;
+  viewIdx[1] = (viewIdx[1] + d + n) % n; showViewer();
+}
+$('prev').onclick = () => step(-1);
+$('next').onclick = () => step(1);
+$('vclose').onclick = () => $('viewer').close();
+$('viewer').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
+});
+
+// Safari has no closedby: close on a press+release outside the dialog box.
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
+    const outside = (e) => { const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+    let down = false;
+    dlg.addEventListener('pointerdown', (e) => { down = outside(e); });
+    dlg.addEventListener('pointerup', (e) => { if (down && outside(e)) dlg.close(); });
+  }
+}
+
+// --- quarantine
+$('go').onclick = () => {
+  $('cbody').textContent = `${marked.size} fotos se moverán a la carpeta .photocurator-quarantine dentro de la carpeta analizada, conservando su estructura. No se borra nada; puedes devolverlas a mano.`;
+  $('confirm').returnValue = '';
+  $('confirm').showModal();
+};
+$('confirm').addEventListener('close', async () => {
+  const v = $('confirm').returnValue; $('confirm').returnValue = '';
+  if (v !== 'ok') return;
+  const r = await fetch('/api/quarantine', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PhotoCurator': '1' },
+    body: JSON.stringify({ paths: [...marked] }) });
+  if (!r.ok) { $('status').textContent = 'Error al mover: ' + await r.text(); return; }
+  const d = await r.json();
+  d.moved.forEach(p => marked.delete(p));
+  $('status').textContent = `${d.moved.length} movidas a cuarentena${d.failed.length ? `, ${d.failed.length} fallaron` : ''}`;
+  await load(true); refresh();
+  $('status').textContent = `${d.moved.length} movidas a cuarentena${d.failed.length ? `, ${d.failed.length} fallaron` : ''}`;
+});
+
+load(true);
+</script>
+</body>
+</html>

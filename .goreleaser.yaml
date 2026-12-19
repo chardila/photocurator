@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+project_name: photocurator
+
+builds:
+  # Portable build: pure Go, no C, cross-compiled for every platform. JPEG,
+  # PNG and RAW previews work; HEIC files are skipped.
+  - id: portable
+    main: ./cmd/photocurator
+    binary: photocurator
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+
+  # HEIC build: links the system libheif through cgo, so it must be built
+  # natively with libheif-dev installed (the release workflow does that).
+  - id: heic
+    main: ./cmd/photocurator
+    binary: photocurator
+    env: [CGO_ENABLED=1]
+    goos: [linux]
+    goarch: [amd64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+
+archives:
+  - id: portable
+    ids: [portable]
+    formats: [tar.gz]
+    format_overrides:
+      - {goos: windows, formats: [zip]}
+    name_template: "photocurator_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+  - id: heic
+    ids: [heic]
+    formats: [tar.gz]
+    name_template: "photocurator_{{ .Version }}_{{ .Os }}_{{ .Arch }}_heic"
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^chore:"]
+
+release:
+  prerelease: auto
